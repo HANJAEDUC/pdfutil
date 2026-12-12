@@ -16,6 +16,8 @@ import {
   IoSparklesOutline,
   IoArrowUndoOutline,
   IoTrashOutline,
+  IoAddOutline,
+  IoRemoveOutline,
 } from 'react-icons/io5';
 
 type MaskStyle = 'black' | 'white' | 'mosaic';
@@ -107,10 +109,15 @@ export default function PdfRedactClient() {
   const [pageCount, setPageCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(0);
 
-  // Masking state
+  // Masking & zoom state
   const [maskStyle, setMaskStyle] = useState<MaskStyle>('black');
   const [masksByPage, setMasksByPage] = useState<Record<number, MaskRect[]>>({});
   const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<number>(1.0);
+  const [baseStageSize, setBaseStageSize] = useState<{ width: number; height: number }>({
+    width: 560,
+    height: 790,
+  });
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null
   );
@@ -153,15 +160,25 @@ export default function PdfRedactClient() {
     });
   };
 
-  const renderPage = useCallback(async (pageIndex: number) => {
+  const renderPage = useCallback(async (pageIndex: number, zoomLevel: number) => {
     const pdf = pdfDocProxyRef.current;
     const canvas = canvasRef.current;
     if (!pdf || !canvas) return;
 
     const page = await pdf.getPage(pageIndex + 1);
     const baseVp = page.getViewport({ scale: 1 });
-    const scale = clamp(1100 / Math.max(baseVp.width, baseVp.height), 1.0, 2.0);
-    const vp = page.getViewport({ scale });
+
+    // Compute clean 100% display size (~600px max width/height)
+    const fitScale = Math.min(620 / baseVp.width, 620 / baseVp.height);
+    setBaseStageSize({
+      width: Math.round(baseVp.width * fitScale),
+      height: Math.round(baseVp.height * fitScale),
+    });
+
+    // Render crisp high-DPI canvas matching zoom level so zoomed text stays razor-sharp
+    const maxDim = Math.max(baseVp.width, baseVp.height);
+    const renderScale = clamp((1100 * Math.max(1, zoomLevel)) / maxDim, 1.2, 3.0);
+    const vp = page.getViewport({ scale: renderScale });
 
     canvas.width = Math.floor(vp.width);
     canvas.height = Math.floor(vp.height);
@@ -176,10 +193,35 @@ export default function PdfRedactClient() {
 
   useEffect(() => {
     if (file && pageCount > 0) {
-      renderPage(currentPage);
-      setDetectMessage(null);
+      renderPage(currentPage, zoom);
     }
-  }, [file, pageCount, currentPage, renderPage]);
+  }, [file, pageCount, currentPage, zoom, renderPage]);
+
+  useEffect(() => {
+    setSelectedMaskId(null);
+    setDetectMessage(null);
+  }, [currentPage]);
+
+  // Keyboard shortcuts: Escape fixes (deselects) active box; Delete removes it
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!selectedMaskId) return;
+      if (e.key === 'Escape') {
+        setSelectedMaskId(null);
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        setMasksByPage((prev) => ({
+          ...prev,
+          [currentPage]: (prev[currentPage] || []).filter((m) => m.id !== selectedMaskId),
+        }));
+        setSelectedMaskId(null);
+        setDownloaded(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedMaskId, currentPage]);
 
   const handleFileSelect = async (selectedFile: File) => {
     if (
@@ -224,11 +266,14 @@ export default function PdfRedactClient() {
     }
   };
 
-  // Draw new redaction rectangle on stage
+  // Draw new redaction rectangle on stage (or simple click fixes/deselects current mask)
   const handleStagePointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const stage = stageRef.current;
     if (!stage) return;
+
+    // Clicking anywhere outside the currently selected mask immediately fixes (deselects) it
+    setSelectedMaskId(null);
 
     const rect = stage.getBoundingClientRect();
     const startX = clamp((e.clientX - rect.left) / rect.width, 0, 1);
@@ -282,11 +327,17 @@ export default function PdfRedactClient() {
     window.addEventListener('pointerup', onUp);
   };
 
-  // Drag existing mask box to reposition
+  // Click a fixed mask to enter edit mode; drag an active mask to reposition
   const handleMaskPointerDown = (mask: MaskRect, e: React.PointerEvent) => {
     e.stopPropagation();
     e.preventDefault();
+    const wasSelected = selectedMaskId === mask.id;
     setSelectedMaskId(mask.id);
+    setMaskStyle(mask.style);
+
+    // If it was fixed, first click enters edit mode without accidentally shifting position
+    if (!wasSelected) return;
+
     const stage = stageRef.current;
     if (!stage) return;
 
@@ -679,138 +730,203 @@ export default function PdfRedactClient() {
 
             <div className={styles.previewHeader}>
               <span className={styles.hintText}>
-                {tRed.drawHint || '문서 위에서 마우스를 드래그해 가릴 영역을 그려주세요'}
+                {selectedMaskId
+                  ? tRed.editHint || '편집 모드: 모서리 크기 조절 · 이동 · 바깥 클릭 시 고정'
+                  : tRed.drawHint || '드래그해 영역을 그리거나, 고정된 영역을 클릭해 편집하세요'}
               </span>
-              {pageCount > 1 && (
-                <div className={styles.pageNav}>
+
+              <div className={styles.previewControls}>
+                {/* Zoom Controls */}
+                <div className={styles.zoomControls}>
                   <button
                     type="button"
-                    className={styles.pageNavBtn}
-                    disabled={currentPage === 0 || applying}
-                    onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
-                    aria-label="Previous page"
+                    className={styles.zoomBtn}
+                    disabled={zoom <= 0.5}
+                    onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
+                    aria-label="Zoom out"
+                    title="축소"
                   >
-                    <IoChevronBackOutline size={16} />
+                    <IoRemoveOutline size={16} />
                   </button>
-                  <span className={styles.pageCounter}>
-                    {currentPage + 1} / {pageCount}
-                  </span>
                   <button
                     type="button"
-                    className={styles.pageNavBtn}
-                    disabled={currentPage >= pageCount - 1 || applying}
-                    onClick={() => setCurrentPage((p) => Math.min(pageCount - 1, p + 1))}
-                    aria-label="Next page"
+                    className={styles.zoomValue}
+                    onClick={() => setZoom(1.0)}
+                    title="100%로 초기화"
                   >
-                    <IoChevronForwardOutline size={16} />
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.zoomBtn}
+                    disabled={zoom >= 3.0}
+                    onClick={() => setZoom((z) => Math.min(3.0, Math.round((z + 0.25) * 100) / 100))}
+                    aria-label="Zoom in"
+                    title="확대"
+                  >
+                    <IoAddOutline size={16} />
                   </button>
                 </div>
-              )}
+
+                {pageCount > 1 && (
+                  <div className={styles.pageNav}>
+                    <button
+                      type="button"
+                      className={styles.pageNavBtn}
+                      disabled={currentPage === 0 || applying}
+                      onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                      aria-label="Previous page"
+                    >
+                      <IoChevronBackOutline size={16} />
+                    </button>
+                    <span className={styles.pageCounter}>
+                      {currentPage + 1} / {pageCount}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.pageNavBtn}
+                      disabled={currentPage >= pageCount - 1 || applying}
+                      onClick={() => setCurrentPage((p) => Math.min(pageCount - 1, p + 1))}
+                      aria-label="Next page"
+                    >
+                      <IoChevronForwardOutline size={16} />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className={styles.previewWrapper}>
+            <div
+              className={styles.previewWrapper}
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) setSelectedMaskId(null);
+              }}
+            >
               {loading ? (
-                <div className={styles.loadingText}>
+                <div className={styles.loadingText} style={{ margin: 'auto' }}>
                   {tRed.loading || 'PDF 페이지를 불러오는 중...'}
                 </div>
               ) : (
                 <>
                   <div
-                    className={styles.canvasStage}
-                    ref={stageRef}
-                    onPointerDown={handleStagePointerDown}
+                    className={styles.previewViewport}
+                    onPointerDown={(e) => {
+                      if (e.target === e.currentTarget) setSelectedMaskId(null);
+                    }}
+                    onWheel={(e) => {
+                      if (e.ctrlKey) {
+                        e.preventDefault();
+                        const delta = e.deltaY < 0 ? 0.25 : -0.25;
+                        setZoom((z) => clamp(Math.round((z + delta) * 100) / 100, 0.5, 3.0));
+                      }
+                    }}
                   >
-                    <canvas ref={canvasRef} className={styles.pdfCanvas} />
+                    <div
+                      className={styles.canvasStage}
+                      ref={stageRef}
+                      style={{
+                        width: `${Math.round(baseStageSize.width * zoom)}px`,
+                        height: `${Math.round(baseStageSize.height * zoom)}px`,
+                      }}
+                      onPointerDown={handleStagePointerDown}
+                    >
+                      <canvas ref={canvasRef} className={styles.pdfCanvas} />
 
-                    <div className={styles.overlayLayer}>
-                      {currentMasks.map((m) => {
-                        const isSelected = selectedMaskId === m.id;
-                        return (
-                          <div
-                            key={m.id}
-                            className={`${styles.maskBox} ${
-                              isSelected ? styles.maskBoxSelected : ''
-                            } ${
-                              m.style === 'black'
-                                ? styles.maskBoxBlack
-                                : m.style === 'white'
-                                ? styles.maskBoxWhite
-                                : styles.maskBoxMosaic
-                            }`}
-                            style={{
-                              left: `${m.x * 100}%`,
-                              top: `${m.y * 100}%`,
-                              width: `${m.w * 100}%`,
-                              height: `${m.h * 100}%`,
-                            }}
-                            onPointerDown={(e) => handleMaskPointerDown(m, e)}
-                          >
-                            <button
-                              type="button"
-                              className={styles.maskDeleteBtn}
-                              onClick={(e) => handleDeleteMask(m.id, e)}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              aria-label="Delete mask"
+                      <div className={styles.overlayLayer}>
+                        {currentMasks.map((m) => {
+                          const isSelected = selectedMaskId === m.id;
+                          return (
+                            <div
+                              key={m.id}
+                              className={`${styles.maskBox} ${
+                                isSelected ? styles.maskBoxSelected : ''
+                              } ${
+                                m.style === 'black'
+                                  ? styles.maskBoxBlack
+                                  : m.style === 'white'
+                                  ? styles.maskBoxWhite
+                                  : styles.maskBoxMosaic
+                              }`}
+                              style={{
+                                left: `${m.x * 100}%`,
+                                top: `${m.y * 100}%`,
+                                width: `${m.w * 100}%`,
+                                height: `${m.h * 100}%`,
+                              }}
+                              onPointerDown={(e) => handleMaskPointerDown(m, e)}
                             >
-                              ×
-                            </button>
+                              {isSelected && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={styles.maskDeleteBtn}
+                                    onClick={(e) => handleDeleteMask(m.id, e)}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    aria-label="Delete mask"
+                                  >
+                                    ×
+                                  </button>
 
-                            {/* Corner & edge resize handles */}
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleNW}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 'nw', e)}
-                            />
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleNE}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 'ne', e)}
-                            />
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleSW}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 'sw', e)}
-                            />
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleSE}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 'se', e)}
-                            />
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleN}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 'n', e)}
-                            />
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleS}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 's', e)}
-                            />
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleW}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 'w', e)}
-                            />
-                            <div
-                              className={`${styles.resizeHandle} ${styles.handleE}`}
-                              onPointerDown={(e) => handleResizePointerDown(m, 'e', e)}
-                            />
-                          </div>
-                        );
-                      })}
+                                  {/* Corner & edge resize handles (shown only in edit mode) */}
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleNW}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 'nw', e)}
+                                  />
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleNE}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 'ne', e)}
+                                  />
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleSW}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 'sw', e)}
+                                  />
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleSE}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 'se', e)}
+                                  />
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleN}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 'n', e)}
+                                  />
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleS}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 's', e)}
+                                  />
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleW}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 'w', e)}
+                                  />
+                                  <div
+                                    className={`${styles.resizeHandle} ${styles.handleE}`}
+                                    onPointerDown={(e) => handleResizePointerDown(m, 'e', e)}
+                                  />
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
 
-                      {draftRect && (
-                        <div
-                          className={styles.draftBox}
-                          style={{
-                            left: `${draftRect.x * 100}%`,
-                            top: `${draftRect.y * 100}%`,
-                            width: `${draftRect.w * 100}%`,
-                            height: `${draftRect.h * 100}%`,
-                          }}
-                        />
-                      )}
+                        {draftRect && (
+                          <div
+                            className={styles.draftBox}
+                            style={{
+                              left: `${draftRect.x * 100}%`,
+                              top: `${draftRect.y * 100}%`,
+                              width: `${draftRect.w * 100}%`,
+                              height: `${draftRect.h * 100}%`,
+                            }}
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className={styles.statusPill}>
+                  <div className={styles.statusPill} style={{ alignSelf: 'center' }}>
                     {(tRed.pageMasksCount || '현재 페이지 가림 영역: {count}개').replace(
                       '{count}',
                       String(currentMasks.length)
-                    )}
+                    )}{' '}
+                    · {Math.round(zoom * 100)}%
                   </div>
                 </>
               )}
