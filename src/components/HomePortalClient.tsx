@@ -28,6 +28,7 @@ import {
   IoScanOutline,
   IoCreateOutline,
   IoCropOutline,
+  IoContrastOutline,
 } from 'react-icons/io5';
 
 const slides = [
@@ -43,6 +44,7 @@ const slides = [
   { id: 9, titleKey: 'pdfwatermark', fallbackTitle: 'PDF 💧 PDF', imgSrc: '/hero-watermark.png', link: '/pdf-watermark' },
   { id: 10, titleKey: 'pdfcompress', fallbackTitle: 'PDF 🗜️ 용량 압축', imgSrc: '/hero-converter.png', link: '/pdf-compress' },
   { id: 11, titleKey: 'pdfcrop', fallbackTitle: 'PDF ✂️ 여백 자르기', imgSrc: '/hero-extract.png', link: '/pdf-crop' },
+  { id: 12, titleKey: 'pdfgrayscale', fallbackTitle: 'PDF 🖨️ 흑백 변환', imgSrc: '/hero-converter.png', link: '/pdf-grayscale' },
 ];
 
 export default function HomePortalClient() {
@@ -361,6 +363,20 @@ export default function HomePortalClient() {
             </div>
             <div className={styles.cardBtn}>
               <span>{(t.home.tools as any).pdfcrop?.btn || '여백 자르러 가기 ➔'}</span>
+            </div>
+          </Link>
+
+          {/* Card 16: PDF 🖨️ 흑백 변환 */}
+          <Link href="/pdf-grayscale" className={styles.toolCard}>
+            <div>
+              <div className={styles.cardIcon}>
+                <IoContrastOutline />
+              </div>
+              <h3 className={styles.cardTitle}>{(t.home.tools as any).pdfgrayscale?.title || 'PDF 🖨️ 흑백 변환'}</h3>
+              <p className={styles.cardDesc}>{(t.home.tools as any).pdfgrayscale?.desc || '컬러 PDF를 인쇄·토너 절약용 고대비 흑백 문서로 100% 브라우저 내부에서 안전하게 변환합니다.'}</p>
+            </div>
+            <div className={styles.cardBtn}>
+              <span>{(t.home.tools as any).pdfgrayscale?.btn || '흑백 변환하러 가기 ➔'}</span>
             </div>
           </Link>
         </div>
