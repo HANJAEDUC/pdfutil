@@ -27,6 +27,7 @@ import {
   IoTextOutline,
   IoScanOutline,
   IoCreateOutline,
+  IoCropOutline,
 } from 'react-icons/io5';
 
 const slides = [
@@ -41,6 +42,7 @@ const slides = [
   { id: 8, titleKey: 'pdfunlock', fallbackTitle: 'PDF 🔓 PDF', imgSrc: '/hero-unlock.png', link: '/pdf-unlock' },
   { id: 9, titleKey: 'pdfwatermark', fallbackTitle: 'PDF 💧 PDF', imgSrc: '/hero-watermark.png', link: '/pdf-watermark' },
   { id: 10, titleKey: 'pdfcompress', fallbackTitle: 'PDF 🗜️ 용량 압축', imgSrc: '/hero-converter.png', link: '/pdf-compress' },
+  { id: 11, titleKey: 'pdfcrop', fallbackTitle: 'PDF ✂️ 여백 자르기', imgSrc: '/hero-extract.png', link: '/pdf-crop' },
 ];
 
 export default function HomePortalClient() {
@@ -345,6 +347,20 @@ export default function HomePortalClient() {
             </div>
             <div className={styles.cardBtn}>
               <span>{(t.home.tools as any).pdfcompress?.btn || 'PDF 압축하러 가기 ➔'}</span>
+            </div>
+          </Link>
+
+          {/* Card 15: PDF ✂️ 여백 자르기 */}
+          <Link href="/pdf-crop" className={styles.toolCard}>
+            <div>
+              <div className={styles.cardIcon}>
+                <IoCropOutline />
+              </div>
+              <h3 className={styles.cardTitle}>{(t.home.tools as any).pdfcrop?.title || 'PDF ✂️ 여백 자르기'}</h3>
+              <p className={styles.cardDesc}>{(t.home.tools as any).pdfcrop?.desc || '스캔본·강의자료 PDF의 불필요한 흰 여백을 드래그하거나 자동 감지해 깔끔하게 잘라냅니다.'}</p>
+            </div>
+            <div className={styles.cardBtn}>
+              <span>{(t.home.tools as any).pdfcrop?.btn || '여백 자르러 가기 ➔'}</span>
             </div>
           </Link>
         </div>

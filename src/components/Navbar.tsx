@@ -33,6 +33,7 @@ const PRIMARY_LINKS = [
   { key: 'pdflogo', href: '/pdf-logo', label: 'pdflogo' },
   { key: 'pdfrotate', href: '/pdf-rotate', label: 'pdfrotate' },
   { key: 'pdfpages', href: '/pdf-pages', label: 'pdfpages' },
+  { key: 'pdfcrop', href: '/pdf-crop', label: 'pdfcrop' },
   { key: 'pdfunlock', href: '/pdf-unlock', label: 'pdfunlock' },
   { key: 'pdfwatermark', href: '/pdf-watermark', label: 'pdfwatermark' },
   { key: 'pdfsign', href: '/pdf-sign', label: 'pdfsign' },
@@ -130,6 +131,7 @@ export default function Navbar() {
     { key: 'pdfpng', name: getToolDisplayName('pdfpng', getToolDisplayName('pdfxxxx', 'PDF ➡️ PNG')), href: '/pdf-to-png', categoryKey: 'catPrimary' },
     { key: 'pdfrotate', name: getToolDisplayName('pdfrotate', 'pdfrotate'), href: '/pdf-rotate', categoryKey: 'catOrganize' },
     { key: 'pdfpages', name: getToolDisplayName('pdfpages', 'pdfpages (PDF 🔢 페이지 번호)'), href: '/pdf-pages', categoryKey: 'catOrganize' },
+    { key: 'pdfcrop', name: getToolDisplayName('pdfcrop', 'pdfcrop (PDF ✂️ 여백 자르기)'), href: '/pdf-crop', categoryKey: 'catOrganize' },
 
     // Column 3: Security & Utils
     { key: 'pdfunlock', name: getToolDisplayName('pdfunlock', 'pdfunlock'), href: '/pdf-unlock', categoryKey: 'catSecurity' },
