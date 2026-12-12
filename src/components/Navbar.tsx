@@ -35,6 +35,7 @@ const PRIMARY_LINKS = [
   { key: 'pdfpages', href: '/pdf-pages', label: 'pdfpages' },
   { key: 'pdfcrop', href: '/pdf-crop', label: 'pdfcrop' },
   { key: 'pdfgrayscale', href: '/pdf-grayscale', label: 'pdfgrayscale' },
+  { key: 'pdfnup', href: '/pdf-nup', label: 'pdfnup' },
   { key: 'pdfunlock', href: '/pdf-unlock', label: 'pdfunlock' },
   { key: 'pdfwatermark', href: '/pdf-watermark', label: 'pdfwatermark' },
   { key: 'pdfsign', href: '/pdf-sign', label: 'pdfsign' },
@@ -134,6 +135,7 @@ export default function Navbar() {
     { key: 'pdfpages', name: getToolDisplayName('pdfpages', 'pdfpages (PDF 🔢 페이지 번호)'), href: '/pdf-pages', categoryKey: 'catOrganize' },
     { key: 'pdfcrop', name: getToolDisplayName('pdfcrop', 'pdfcrop (PDF ✂️ 여백 자르기)'), href: '/pdf-crop', categoryKey: 'catOrganize' },
     { key: 'pdfgrayscale', name: getToolDisplayName('pdfgrayscale', 'pdfgrayscale (PDF 🖨️ 흑백 변환)'), href: '/pdf-grayscale', categoryKey: 'catOrganize' },
+    { key: 'pdfnup', name: getToolDisplayName('pdfnup', 'pdfnup (PDF 📑 2in1/4in1 모아찍기)'), href: '/pdf-nup', categoryKey: 'catOrganize' },
 
     // Column 3: Security & Utils
     { key: 'pdfunlock', name: getToolDisplayName('pdfunlock', 'pdfunlock'), href: '/pdf-unlock', categoryKey: 'catSecurity' },

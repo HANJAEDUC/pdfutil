@@ -29,6 +29,7 @@ import {
   IoCreateOutline,
   IoCropOutline,
   IoContrastOutline,
+  IoGridOutline,
 } from 'react-icons/io5';
 
 const slides = [
@@ -45,6 +46,7 @@ const slides = [
   { id: 10, titleKey: 'pdfcompress', fallbackTitle: 'PDF 🗜️ 용량 압축', imgSrc: '/hero-converter.png', link: '/pdf-compress' },
   { id: 11, titleKey: 'pdfcrop', fallbackTitle: 'PDF ✂️ 여백 자르기', imgSrc: '/hero-extract.png', link: '/pdf-crop' },
   { id: 12, titleKey: 'pdfgrayscale', fallbackTitle: 'PDF 🖨️ 흑백 변환', imgSrc: '/hero-converter.png', link: '/pdf-grayscale' },
+  { id: 13, titleKey: 'pdfnup', fallbackTitle: 'PDF 📑 모아찍기', imgSrc: '/hero-merge.png', link: '/pdf-nup' },
 ];
 
 export default function HomePortalClient() {
@@ -377,6 +379,20 @@ export default function HomePortalClient() {
             </div>
             <div className={styles.cardBtn}>
               <span>{(t.home.tools as any).pdfgrayscale?.btn || '흑백 변환하러 가기 ➔'}</span>
+            </div>
+          </Link>
+
+          {/* Card 17: PDF 📑 2in1 / 4in1 모아찍기 */}
+          <Link href="/pdf-nup" className={styles.toolCard}>
+            <div>
+              <div className={styles.cardIcon}>
+                <IoGridOutline />
+              </div>
+              <h3 className={styles.cardTitle}>{(t.home.tools as any).pdfnup?.title || 'PDF 📑 2in1 / 4in1 모아찍기'}</h3>
+              <p className={styles.cardDesc}>{(t.home.tools as any).pdfnup?.desc || '여러 페이지를 A4 한 장에 2면·4면·6면·9면으로 화질 저하 없이 모아 배치합니다.'}</p>
+            </div>
+            <div className={styles.cardBtn}>
+              <span>{(t.home.tools as any).pdfnup?.btn || '모아찍기 하러 가기 ➔'}</span>
             </div>
           </Link>
         </div>
