@@ -253,19 +253,13 @@ export default function PdfNupClient() {
     }
   };
 
-  // Build lossless vector N-up PDF with pdf-lib
+  // Build N-up PDF: tries lossless vector pdf-lib first, and automatically falls back
+  // to high-DPI pdf.js rendering for owner-password-locked or non-standard PDFs (e.g. datasheets).
   const handleGenerateNupPdf = async () => {
     if (!file) return;
     setApplying(true);
 
     try {
-      const srcBytes = await file.arrayBuffer();
-      const srcDoc = await PDFDocument.load(srcBytes);
-      const srcPages = srcDoc.getPages();
-      const outDoc = await PDFDocument.create();
-
-      const embeddedPages = await outDoc.embedPages(srcPages);
-
       const { cols, rows, isLandscape } = getGridConfig(nup, orientation);
       const basePaper = PAPER_DIMS_PT[paperSize];
       const sheetW = isLandscape ? basePaper.height : basePaper.width;
@@ -276,76 +270,185 @@ export default function PdfNupClient() {
       const cellW = (sheetW - marginPt * 2 - gapPt * (cols - 1)) / cols;
       const cellH = (sheetH - marginPt * 2 - gapPt * (rows - 1)) / rows;
 
-      const numSheets = Math.ceil(srcPages.length / nup);
+      let outBytes: Uint8Array | null = null;
 
-      for (let s = 0; s < numSheets; s++) {
-        const sheet = outDoc.addPage([sheetW, sheetH]);
-        const startIdx = s * nup;
+      // Tier 1: Fast lossless vector path via pdf-lib
+      try {
+        const srcBytes = await file.arrayBuffer();
+        const srcDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
 
-        for (let slot = 0; slot < nup; slot++) {
-          const pageIdx = startIdx + slot;
-          if (pageIdx >= srcPages.length) break;
+        if (!srcDoc.isEncrypted) {
+          const srcPages = srcDoc.getPages();
+          const outDoc = await PDFDocument.create();
+          const numSheets = Math.ceil(srcPages.length / nup);
 
-          const emb = embeddedPages[pageIdx];
-          const rot = ((srcPages[pageIdx].getRotation().angle % 360) + 360) % 360;
+          for (let s = 0; s < numSheets; s++) {
+            const sheet = outDoc.addPage([sheetW, sheetH]);
+            const startIdx = s * nup;
 
-          const col = flowOrder === 'row' ? slot % cols : Math.floor(slot / rows);
-          const row = flowOrder === 'row' ? Math.floor(slot / cols) : slot % rows;
+            for (let slot = 0; slot < nup; slot++) {
+              const pageIdx = startIdx + slot;
+              if (pageIdx >= srcPages.length) break;
 
-          const cellX = marginPt + col * (cellW + gapPt);
-          // PDF Y-axis grows upward, so row 0 is at the top
-          const cellY = sheetH - marginPt - (row + 1) * cellH - row * gapPt;
+              const srcPage = srcPages[pageIdx];
+              const rot = ((srcPage.getRotation().angle % 360) + 360) % 360;
 
-          const vw = rot === 90 || rot === 270 ? emb.height : emb.width;
-          const vh = rot === 90 || rot === 270 ? emb.width : emb.height;
+              const col = flowOrder === 'row' ? slot % cols : Math.floor(slot / rows);
+              const row = flowOrder === 'row' ? Math.floor(slot / cols) : slot % rows;
 
-          const scale = Math.min(cellW / vw, cellH / vh);
-          const drawW = vw * scale;
-          const drawH = vh * scale;
+              const cellX = marginPt + col * (cellW + gapPt);
+              const cellY = sheetH - marginPt - (row + 1) * cellH - row * gapPt;
 
-          const bx = cellX + (cellW - drawW) / 2;
-          const by = cellY + (cellH - drawH) / 2;
+              // Embed page individually so empty pages can be handled gracefully
+              let emb;
+              try {
+                emb = await outDoc.embedPage(srcPage);
+              } catch {
+                // Skip blank page with missing /Contents, just draw border if enabled
+                if (drawBorders) {
+                  sheet.drawRectangle({
+                    x: cellX,
+                    y: cellY,
+                    width: cellW,
+                    height: cellH,
+                    borderColor: rgb(0.75, 0.78, 0.82),
+                    borderWidth: 0.6,
+                  });
+                }
+                continue;
+              }
 
-          let drawX = bx;
-          let drawY = by;
-          let drawAngle = 0;
+              const vw = rot === 90 || rot === 270 ? emb.height : emb.width;
+              const vh = rot === 90 || rot === 270 ? emb.width : emb.height;
 
-          if (rot === 90) {
-            drawAngle = 270;
-            drawX = bx;
-            drawY = by + drawH;
-          } else if (rot === 180) {
-            drawAngle = 180;
-            drawX = bx + drawW;
-            drawY = by + drawH;
-          } else if (rot === 270) {
-            drawAngle = 90;
-            drawX = bx + drawW;
-            drawY = by;
+              const scale = Math.min(cellW / vw, cellH / vh);
+              const drawW = vw * scale;
+              const drawH = vh * scale;
+
+              const bx = cellX + (cellW - drawW) / 2;
+              const by = cellY + (cellH - drawH) / 2;
+
+              let drawX = bx;
+              let drawY = by;
+              let drawAngle = 0;
+
+              if (rot === 90) {
+                drawAngle = 270;
+                drawX = bx;
+                drawY = by + drawH;
+              } else if (rot === 180) {
+                drawAngle = 180;
+                drawX = bx + drawW;
+                drawY = by + drawH;
+              } else if (rot === 270) {
+                drawAngle = 90;
+                drawX = bx + drawW;
+                drawY = by;
+              }
+
+              sheet.drawPage(emb, {
+                x: drawX,
+                y: drawY,
+                xScale: scale,
+                yScale: scale,
+                rotate: degrees(drawAngle),
+              });
+
+              if (drawBorders) {
+                sheet.drawRectangle({
+                  x: bx,
+                  y: by,
+                  width: drawW,
+                  height: drawH,
+                  borderColor: rgb(0.75, 0.78, 0.82),
+                  borderWidth: 0.6,
+                });
+              }
+            }
           }
 
-          sheet.drawPage(emb, {
-            x: drawX,
-            y: drawY,
-            xScale: scale,
-            yScale: scale,
-            rotate: degrees(drawAngle),
-          });
+          outBytes = await outDoc.save();
+        }
+      } catch (vectorErr) {
+        console.warn('Vector N-up failed, falling back to high-DPI pdf.js render:', vectorErr);
+      }
 
-          if (drawBorders) {
-            sheet.drawRectangle({
+      // Tier 2: High-DPI pdf.js render fallback (works on owner-locked / encrypted-permissions PDFs)
+      if (!outBytes) {
+        const pdfProxy = pdfDocProxyRef.current;
+        if (!pdfProxy) throw new Error('PDF document proxy not available');
+
+        const outDoc = await PDFDocument.create();
+        const total = pdfProxy.numPages;
+        const numSheets = Math.ceil(total / nup);
+        const renderScale = nup <= 2 ? 2.0 : 1.6;
+
+        for (let s = 0; s < numSheets; s++) {
+          const sheet = outDoc.addPage([sheetW, sheetH]);
+          const startIdx = s * nup;
+
+          for (let slot = 0; slot < nup; slot++) {
+            const pageIdx = startIdx + slot;
+            if (pageIdx >= total) break;
+
+            const page = await pdfProxy.getPage(pageIdx + 1);
+            const vp = page.getViewport({ scale: renderScale });
+
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.floor(vp.width);
+            canvas.height = Math.floor(vp.height);
+            const ctx = canvas.getContext('2d');
+            if (!ctx) continue;
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+            const imgBlob: Blob | null = await new Promise((res) =>
+              canvas.toBlob((b) => res(b), 'image/jpeg', 0.9)
+            );
+            canvas.width = 0;
+            canvas.height = 0;
+            if (!imgBlob) continue;
+
+            const imgBytes = await imgBlob.arrayBuffer();
+            const embeddedImg = await outDoc.embedJpg(imgBytes);
+
+            const col = flowOrder === 'row' ? slot % cols : Math.floor(slot / rows);
+            const row = flowOrder === 'row' ? Math.floor(slot / cols) : slot % rows;
+
+            const cellX = marginPt + col * (cellW + gapPt);
+            const cellY = sheetH - marginPt - (row + 1) * cellH - row * gapPt;
+
+            const scale = Math.min(cellW / embeddedImg.width, cellH / embeddedImg.height);
+            const drawW = embeddedImg.width * scale;
+            const drawH = embeddedImg.height * scale;
+            const bx = cellX + (cellW - drawW) / 2;
+            const by = cellY + (cellH - drawH) / 2;
+
+            sheet.drawImage(embeddedImg, {
               x: bx,
               y: by,
               width: drawW,
               height: drawH,
-              borderColor: rgb(0.75, 0.78, 0.82),
-              borderWidth: 0.6,
             });
+
+            if (drawBorders) {
+              sheet.drawRectangle({
+                x: bx,
+                y: by,
+                width: drawW,
+                height: drawH,
+                borderColor: rgb(0.75, 0.78, 0.82),
+                borderWidth: 0.6,
+              });
+            }
           }
         }
+
+        outBytes = await outDoc.save();
       }
 
-      const outBytes = await outDoc.save();
       const blob = new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);

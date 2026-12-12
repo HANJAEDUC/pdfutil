@@ -335,66 +335,141 @@ export default function PdfCropClient() {
     });
   };
 
-  // Apply crop to PDF using pdf-lib with full rotation awareness
+  // Apply crop to PDF: fast vector pdf-lib first, automatic high-DPI pdf.js fallback
+  // for owner-password-locked or non-standard PDFs (e.g. datasheets).
   const handleApplyCrop = async () => {
     if (!file) return;
     setApplying(true);
 
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      const pdfDoc = await PDFDocument.load(arrayBuffer);
-      const pdfPages = pdfDoc.getPages();
+      let pdfBytes: Uint8Array | null = null;
 
-      pdfPages.forEach((pdfPage, idx) => {
-        const crop =
-          applyScope === 'all'
-            ? globalCrop
-            : perPageCrops[idx] ?? (idx === currentPage ? activeCrop : ZERO_CROP);
+      // Tier 1: Fast lossless vector crop via pdf-lib
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdfDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
 
-        if (crop.top === 0 && crop.right === 0 && crop.bottom === 0 && crop.left === 0) {
-          return;
+        if (!pdfDoc.isEncrypted) {
+          const pdfPages = pdfDoc.getPages();
+
+          pdfPages.forEach((pdfPage, idx) => {
+            const crop =
+              applyScope === 'all'
+                ? globalCrop
+                : perPageCrops[idx] ?? (idx === currentPage ? activeCrop : ZERO_CROP);
+
+            if (crop.top === 0 && crop.right === 0 && crop.bottom === 0 && crop.left === 0) {
+              return;
+            }
+
+            const box = pdfPage.getCropBox();
+            const rot = ((pdfPage.getRotation().angle % 360) + 360) % 360;
+
+            let trimLeft = 0;
+            let trimRight = 0;
+            let trimTop = 0;
+            let trimBottom = 0;
+
+            if (rot === 90) {
+              trimLeft = crop.top * box.width;
+              trimRight = crop.bottom * box.width;
+              trimTop = crop.right * box.height;
+              trimBottom = crop.left * box.height;
+            } else if (rot === 180) {
+              trimLeft = crop.right * box.width;
+              trimRight = crop.left * box.width;
+              trimTop = crop.bottom * box.height;
+              trimBottom = crop.top * box.height;
+            } else if (rot === 270) {
+              trimLeft = crop.bottom * box.width;
+              trimRight = crop.top * box.width;
+              trimTop = crop.left * box.height;
+              trimBottom = crop.right * box.height;
+            } else {
+              trimLeft = crop.left * box.width;
+              trimRight = crop.right * box.width;
+              trimTop = crop.top * box.height;
+              trimBottom = crop.bottom * box.height;
+            }
+
+            const newX = box.x + trimLeft;
+            const newY = box.y + trimBottom;
+            const newW = Math.max(10, box.width - trimLeft - trimRight);
+            const newH = Math.max(10, box.height - trimTop - trimBottom);
+
+            pdfPage.setCropBox(newX, newY, newW, newH);
+            pdfPage.setMediaBox(newX, newY, newW, newH);
+          });
+
+          pdfBytes = await pdfDoc.save();
+        }
+      } catch (vectorErr) {
+        console.warn('Vector crop failed, falling back to high-DPI pdf.js render:', vectorErr);
+      }
+
+      // Tier 2: High-DPI pdf.js render fallback for owner-locked PDFs
+      if (!pdfBytes) {
+        const pdfProxy = pdfDocProxyRef.current;
+        if (!pdfProxy) throw new Error('PDF document proxy not available');
+
+        const outDoc = await PDFDocument.create();
+        const total = pdfProxy.numPages;
+
+        for (let idx = 0; idx < total; idx++) {
+          const crop =
+            applyScope === 'all'
+              ? globalCrop
+              : perPageCrops[idx] ?? (idx === currentPage ? activeCrop : ZERO_CROP);
+
+          const page = await pdfProxy.getPage(idx + 1);
+          const baseVp = page.getViewport({ scale: 1 });
+          const renderScale = 2.0;
+          const vp = page.getViewport({ scale: renderScale });
+
+          const fullCanvas = document.createElement('canvas');
+          fullCanvas.width = Math.floor(vp.width);
+          fullCanvas.height = Math.floor(vp.height);
+          const fullCtx = fullCanvas.getContext('2d');
+          if (!fullCtx) continue;
+
+          fullCtx.fillStyle = '#ffffff';
+          fullCtx.fillRect(0, 0, fullCanvas.width, fullCanvas.height);
+          await page.render({ canvasContext: fullCtx, viewport: vp }).promise;
+
+          const sx = Math.round(crop.left * fullCanvas.width);
+          const sy = Math.round(crop.top * fullCanvas.height);
+          const sw = Math.max(10, Math.round((1 - crop.left - crop.right) * fullCanvas.width));
+          const sh = Math.max(10, Math.round((1 - crop.top - crop.bottom) * fullCanvas.height));
+
+          const cropCanvas = document.createElement('canvas');
+          cropCanvas.width = sw;
+          cropCanvas.height = sh;
+          const cropCtx = cropCanvas.getContext('2d');
+          if (cropCtx) {
+            cropCtx.drawImage(fullCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+          }
+
+          fullCanvas.width = 0;
+          fullCanvas.height = 0;
+
+          const imgBlob: Blob | null = await new Promise((res) =>
+            cropCanvas.toBlob((b) => res(b), 'image/jpeg', 0.92)
+          );
+          cropCanvas.width = 0;
+          cropCanvas.height = 0;
+          if (!imgBlob) continue;
+
+          const imgBytes = await imgBlob.arrayBuffer();
+          const embeddedImg = await outDoc.embedJpg(imgBytes);
+          const outW = Math.max(10, baseVp.width * (1 - crop.left - crop.right));
+          const outH = Math.max(10, baseVp.height * (1 - crop.top - crop.bottom));
+          const newPage = outDoc.addPage([outW, outH]);
+          newPage.drawImage(embeddedImg, { x: 0, y: 0, width: outW, height: outH });
         }
 
-        const box = pdfPage.getCropBox();
-        const rot = ((pdfPage.getRotation().angle % 360) + 360) % 360;
+        pdfBytes = await outDoc.save();
+      }
 
-        let trimLeft = 0;
-        let trimRight = 0;
-        let trimTop = 0;
-        let trimBottom = 0;
-
-        if (rot === 90) {
-          trimLeft = crop.top * box.width;
-          trimRight = crop.bottom * box.width;
-          trimTop = crop.right * box.height;
-          trimBottom = crop.left * box.height;
-        } else if (rot === 180) {
-          trimLeft = crop.right * box.width;
-          trimRight = crop.left * box.width;
-          trimTop = crop.bottom * box.height;
-          trimBottom = crop.top * box.height;
-        } else if (rot === 270) {
-          trimLeft = crop.bottom * box.width;
-          trimRight = crop.top * box.width;
-          trimTop = crop.left * box.height;
-          trimBottom = crop.right * box.height;
-        } else {
-          trimLeft = crop.left * box.width;
-          trimRight = crop.right * box.width;
-          trimTop = crop.top * box.height;
-          trimBottom = crop.bottom * box.height;
-        }
-
-        const newX = box.x + trimLeft;
-        const newY = box.y + trimBottom;
-        const newW = Math.max(10, box.width - trimLeft - trimRight);
-        const newH = Math.max(10, box.height - trimTop - trimBottom);
-
-        pdfPage.setCropBox(newX, newY, newW, newH);
-        pdfPage.setMediaBox(newX, newY, newW, newH);
-      });
-
-      const pdfBytes = await pdfDoc.save();
       const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
