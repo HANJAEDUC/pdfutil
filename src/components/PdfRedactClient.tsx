@@ -58,7 +58,7 @@ function applyMosaicToCanvas(
   const h = Math.min(ctx.canvas.height - y, Math.ceil(rh));
   if (w <= 0 || h <= 0) return;
 
-  const blockSize = Math.max(6, Math.min(12, Math.round(Math.min(w, h) / 6)));
+  const blockSize = Math.max(9, Math.min(16, Math.round(Math.min(w, h) / 4)));
   const imgData = ctx.getImageData(x, y, w, h);
   const data = imgData.data;
 
