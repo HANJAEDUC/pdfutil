@@ -30,6 +30,7 @@ import {
   IoCropOutline,
   IoContrastOutline,
   IoGridOutline,
+  IoEyeOffOutline,
 } from 'react-icons/io5';
 
 const slides = [
@@ -47,6 +48,7 @@ const slides = [
   { id: 11, titleKey: 'pdfcrop', fallbackTitle: 'PDF ✂️ 여백 자르기', imgSrc: '/hero-extract.png', link: '/pdf-crop' },
   { id: 12, titleKey: 'pdfgrayscale', fallbackTitle: 'PDF 🖨️ 흑백 변환', imgSrc: '/hero-converter.png', link: '/pdf-grayscale' },
   { id: 13, titleKey: 'pdfnup', fallbackTitle: 'PDF 📑 모아찍기', imgSrc: '/hero-merge.png', link: '/pdf-nup' },
+  { id: 14, titleKey: 'pdfredact', fallbackTitle: 'PDF 🛡️ 민감정보 가리기', imgSrc: '/hero-passwd.png', link: '/pdf-redact' },
 ];
 
 export default function HomePortalClient() {
@@ -393,6 +395,20 @@ export default function HomePortalClient() {
             </div>
             <div className={styles.cardBtn}>
               <span>{(t.home.tools as any).pdfnup?.btn || '모아찍기 하러 가기 ➔'}</span>
+            </div>
+          </Link>
+
+          {/* Card 18: PDF 🛡️ 민감정보 가리기 */}
+          <Link href="/pdf-redact" className={styles.toolCard}>
+            <div>
+              <div className={styles.cardIcon}>
+                <IoEyeOffOutline />
+              </div>
+              <h3 className={styles.cardTitle}>{(t.home.tools as any).pdfredact?.title || 'PDF 🛡️ 민감정보 가리기'}</h3>
+              <p className={styles.cardDesc}>{(t.home.tools as any).pdfredact?.desc || '주민번호·계좌번호·금액 등을 검은 박스나 모자이크로 가리고 텍스트 복사도 불가능하게 영구 삭제합니다.'}</p>
+            </div>
+            <div className={styles.cardBtn}>
+              <span>{(t.home.tools as any).pdfredact?.btn || '민감정보 가리러 가기 ➔'}</span>
             </div>
           </Link>
         </div>

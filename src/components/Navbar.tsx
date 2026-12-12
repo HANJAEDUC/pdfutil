@@ -38,6 +38,7 @@ const PRIMARY_LINKS = [
   { key: 'pdfnup', href: '/pdf-nup', label: 'pdfnup' },
   { key: 'pdfunlock', href: '/pdf-unlock', label: 'pdfunlock' },
   { key: 'pdfwatermark', href: '/pdf-watermark', label: 'pdfwatermark' },
+  { key: 'pdfredact', href: '/pdf-redact', label: 'pdfredact' },
   { key: 'pdfsign', href: '/pdf-sign', label: 'pdfsign' },
   { key: 'img2pdf', href: '/image-to-pdf', label: 'img2pdf' },
 ];
@@ -140,6 +141,7 @@ export default function Navbar() {
     // Column 3: Security & Utils
     { key: 'pdfunlock', name: getToolDisplayName('pdfunlock', 'pdfunlock'), href: '/pdf-unlock', categoryKey: 'catSecurity' },
     { key: 'pdfwatermark', name: getToolDisplayName('pdfwatermark', 'pdfwatermark'), href: '/pdf-watermark', categoryKey: 'catSecurity' },
+    { key: 'pdfredact', name: getToolDisplayName('pdfredact', 'pdfredact (PDF 🛡️ 민감정보 가리기)'), href: '/pdf-redact', categoryKey: 'catSecurity' },
     { key: 'pdfsign', name: getToolDisplayName('pdfsign', getToolDisplayName('pdfxxxxxxxx', 'PDF ✍️ 서명 추가')), href: '/pdf-sign', categoryKey: 'catSecurity' },
     { key: 'img2pdf', name: getToolDisplayName('img2pdf', getToolDisplayName('pdfxxxxxxxxx', 'JPG/PNG ➡️ PDF')), href: '/image-to-pdf', categoryKey: 'catSecurity' },
   ];
