@@ -56,7 +56,7 @@ function applyMosaicToCanvas(
   const h = Math.min(ctx.canvas.height - y, Math.ceil(rh));
   if (w <= 0 || h <= 0) return;
 
-  const blockSize = Math.max(8, Math.round(Math.min(w, h) / 4));
+  const blockSize = Math.max(6, Math.min(12, Math.round(Math.min(w, h) / 6)));
   const imgData = ctx.getImageData(x, y, w, h);
   const data = imgData.data;
 
@@ -78,9 +78,10 @@ function applyMosaicToCanvas(
       }
 
       if (count === 0) continue;
-      const ar = Math.round(r / count);
-      const ag = Math.round(g / count);
-      const ab = Math.round(b / count);
+      // Softly lighten averaged mosaic block toward white for a cleaner, gentler look
+      const ar = Math.round((r / count) * 0.72 + 255 * 0.28);
+      const ag = Math.round((g / count) * 0.72 + 255 * 0.28);
+      const ab = Math.round((b / count) * 0.72 + 255 * 0.28);
 
       for (let py = by; py < Math.min(by + blockSize, h); py++) {
         for (let px = bx; px < Math.min(bx + blockSize, w); px++) {
@@ -109,6 +110,7 @@ export default function PdfRedactClient() {
   // Masking state
   const [maskStyle, setMaskStyle] = useState<MaskStyle>('black');
   const [masksByPage, setMasksByPage] = useState<Record<number, MaskRect[]>>({});
+  const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null
   );
@@ -272,6 +274,7 @@ export default function PdfRedactClient() {
         ...prev,
         [currentPage]: [...(prev[currentPage] || []), newMask],
       }));
+      setSelectedMaskId(newMask.id);
       setDownloaded(false);
     };
 
@@ -283,6 +286,7 @@ export default function PdfRedactClient() {
   const handleMaskPointerDown = (mask: MaskRect, e: React.PointerEvent) => {
     e.stopPropagation();
     e.preventDefault();
+    setSelectedMaskId(mask.id);
     const stage = stageRef.current;
     if (!stage) return;
 
@@ -314,6 +318,70 @@ export default function PdfRedactClient() {
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+  };
+
+  // Resize existing mask box from corners or edges
+  const handleResizePointerDown = (
+    mask: MaskRect,
+    dir: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e',
+    e: React.PointerEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedMaskId(mask.id);
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const rect = stage.getBoundingClientRect();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const orig = { ...mask };
+    const minW = 0.015;
+    const minH = 0.01;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startClientX) / rect.width;
+      const dy = (ev.clientY - startClientY) / rect.height;
+
+      let left = orig.x;
+      let right = orig.x + orig.w;
+      let top = orig.y;
+      let bottom = orig.y + orig.h;
+
+      if (dir.includes('w')) left = clamp(orig.x + dx, 0, right - minW);
+      if (dir.includes('e')) right = clamp(orig.x + orig.w + dx, left + minW, 1);
+      if (dir.includes('n')) top = clamp(orig.y + dy, 0, bottom - minH);
+      if (dir.includes('s')) bottom = clamp(orig.y + orig.h + dy, top + minH, 1);
+
+      setMasksByPage((prev) => ({
+        ...prev,
+        [currentPage]: (prev[currentPage] || []).map((m) =>
+          m.id === mask.id ? { ...m, x: left, y: top, w: right - left, h: bottom - top } : m
+        ),
+      }));
+      setDownloaded(false);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleStyleSelect = (nextStyle: MaskStyle) => {
+    setMaskStyle(nextStyle);
+    if (selectedMaskId) {
+      setMasksByPage((prev) => ({
+        ...prev,
+        [currentPage]: (prev[currentPage] || []).map((m) =>
+          m.id === selectedMaskId ? { ...m, style: nextStyle } : m
+        ),
+      }));
+      setDownloaded(false);
+    }
   };
 
   const handleDeleteMask = (maskId: string, e: React.MouseEvent) => {
@@ -655,35 +723,74 @@ export default function PdfRedactClient() {
                     <canvas ref={canvasRef} className={styles.pdfCanvas} />
 
                     <div className={styles.overlayLayer}>
-                      {currentMasks.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`${styles.maskBox} ${
-                            m.style === 'black'
-                              ? styles.maskBoxBlack
-                              : m.style === 'white'
-                              ? styles.maskBoxWhite
-                              : styles.maskBoxMosaic
-                          }`}
-                          style={{
-                            left: `${m.x * 100}%`,
-                            top: `${m.y * 100}%`,
-                            width: `${m.w * 100}%`,
-                            height: `${m.h * 100}%`,
-                          }}
-                          onPointerDown={(e) => handleMaskPointerDown(m, e)}
-                        >
-                          <button
-                            type="button"
-                            className={styles.maskDeleteBtn}
-                            onClick={(e) => handleDeleteMask(m.id, e)}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            aria-label="Delete mask"
+                      {currentMasks.map((m) => {
+                        const isSelected = selectedMaskId === m.id;
+                        return (
+                          <div
+                            key={m.id}
+                            className={`${styles.maskBox} ${
+                              isSelected ? styles.maskBoxSelected : ''
+                            } ${
+                              m.style === 'black'
+                                ? styles.maskBoxBlack
+                                : m.style === 'white'
+                                ? styles.maskBoxWhite
+                                : styles.maskBoxMosaic
+                            }`}
+                            style={{
+                              left: `${m.x * 100}%`,
+                              top: `${m.y * 100}%`,
+                              width: `${m.w * 100}%`,
+                              height: `${m.h * 100}%`,
+                            }}
+                            onPointerDown={(e) => handleMaskPointerDown(m, e)}
                           >
-                            ×
-                          </button>
-                        </div>
-                      ))}
+                            <button
+                              type="button"
+                              className={styles.maskDeleteBtn}
+                              onClick={(e) => handleDeleteMask(m.id, e)}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              aria-label="Delete mask"
+                            >
+                              ×
+                            </button>
+
+                            {/* Corner & edge resize handles */}
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleNW}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 'nw', e)}
+                            />
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleNE}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 'ne', e)}
+                            />
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleSW}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 'sw', e)}
+                            />
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleSE}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 'se', e)}
+                            />
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleN}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 'n', e)}
+                            />
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleS}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 's', e)}
+                            />
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleW}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 'w', e)}
+                            />
+                            <div
+                              className={`${styles.resizeHandle} ${styles.handleE}`}
+                              onPointerDown={(e) => handleResizePointerDown(m, 'e', e)}
+                            />
+                          </div>
+                        );
+                      })}
 
                       {draftRect && (
                         <div
@@ -726,7 +833,7 @@ export default function PdfRedactClient() {
                   className={`${styles.styleBtn} ${
                     maskStyle === 'black' ? styles.styleBtnActive : ''
                   }`}
-                  onClick={() => setMaskStyle('black')}
+                  onClick={() => handleStyleSelect('black')}
                 >
                   ⬛ {tRed.styleBlack || '검정 가리기'}
                 </button>
@@ -735,7 +842,7 @@ export default function PdfRedactClient() {
                   className={`${styles.styleBtn} ${
                     maskStyle === 'white' ? styles.styleBtnActive : ''
                   }`}
-                  onClick={() => setMaskStyle('white')}
+                  onClick={() => handleStyleSelect('white')}
                 >
                   ⬜ {tRed.styleWhite || '흰색 지우기'}
                 </button>
@@ -744,7 +851,7 @@ export default function PdfRedactClient() {
                   className={`${styles.styleBtn} ${
                     maskStyle === 'mosaic' ? styles.styleBtnActive : ''
                   }`}
-                  onClick={() => setMaskStyle('mosaic')}
+                  onClick={() => handleStyleSelect('mosaic')}
                 >
                   🟦 {tRed.styleMosaic || '모자이크'}
                 </button>
