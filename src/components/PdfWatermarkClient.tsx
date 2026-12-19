@@ -151,8 +151,10 @@ export default function PdfWatermarkClient() {
   }, [watermarkText, fontSize, opacity, rotation, selectedColor, position, customRatio]);
 
   useEffect(() => {
-    renderPreview();
-  }, [renderPreview]);
+    if (file && !loading) {
+      renderPreview();
+    }
+  }, [file, loading, renderPreview]);
 
   // Pointer & Drag Handlers for Preview Canvas
   const updatePointerPosition = (clientX: number, clientY: number) => {
@@ -197,6 +199,9 @@ export default function PdfWatermarkClient() {
     setFile(selectedFile);
     setLoading(true);
     setDownloadUrl(null);
+    if (!watermarkText.trim()) {
+      setWatermarkText('CONFIDENTIAL');
+    }
 
     try {
       const pdfjsLib = await getPdfJsLib();
@@ -214,9 +219,10 @@ export default function PdfWatermarkClient() {
       tempCanvas.height = viewport.height;
 
       if (tempCtx) {
+        tempCtx.fillStyle = '#ffffff';
+        tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
         await page.render({ canvasContext: tempCtx, viewport }).promise;
         pdfPageCanvasRef.current = tempCanvas;
-        renderPreview();
       }
     } catch (err) {
       console.error(err);
