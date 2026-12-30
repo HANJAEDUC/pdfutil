@@ -49,6 +49,7 @@ const slides = [
   { id: 12, titleKey: 'pdfgrayscale', fallbackTitle: 'PDF 🖨️ 흑백 변환', imgSrc: '/hero-converter.png', link: '/pdf-grayscale' },
   { id: 13, titleKey: 'pdfnup', fallbackTitle: 'PDF 📑 모아찍기', imgSrc: '/hero-merge.png', link: '/pdf-nup' },
   { id: 14, titleKey: 'pdfredact', fallbackTitle: 'PDF 🛡️ 민감정보 가리기', imgSrc: '/hero-passwd.png', link: '/pdf-redact' },
+  { id: 15, titleKey: 'pdftext', fallbackTitle: 'PDF ✏️ 텍스트 추가', imgSrc: '/hero-word.png', link: '/pdf-text' },
 ];
 
 export default function HomePortalClient() {
@@ -409,6 +410,20 @@ export default function HomePortalClient() {
             </div>
             <div className={styles.cardBtn}>
               <span>{(t.home.tools as any).pdfredact?.btn || '민감정보 가리러 가기 ➔'}</span>
+            </div>
+          </Link>
+
+          {/* Card 19: PDF ✏️ 텍스트 추가 */}
+          <Link href="/pdf-text" className={styles.toolCard}>
+            <div>
+              <div className={styles.cardIcon}>
+                <IoTextOutline />
+              </div>
+              <h3 className={styles.cardTitle}>{(t.home.tools as any).pdftext?.title || 'PDF ✏️ 텍스트 추가'}</h3>
+              <p className={styles.cardDesc}>{(t.home.tools as any).pdftext?.desc || 'PDF 원하는 위치에 한글·영문 텍스트, 날짜, 체크표시를 자유롭게 입력하고 크기·색상·폰트를 편집합니다.'}</p>
+            </div>
+            <div className={styles.cardBtn}>
+              <span>{(t.home.tools as any).pdftext?.btn || '텍스트 추가하러 가기 ➔'}</span>
             </div>
           </Link>
         </div>

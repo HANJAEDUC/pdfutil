@@ -29,6 +29,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/pdf-grayscale',
     '/pdf-nup',
     '/pdf-redact',
+    '/pdf-text',
   ];
 
   return routes.map((route) => ({
