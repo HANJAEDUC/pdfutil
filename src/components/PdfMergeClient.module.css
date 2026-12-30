@@ -438,9 +438,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   padding-bottom: 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .previewTitle {
@@ -458,6 +460,68 @@
   font-weight: 400;
 }
 
+.previewToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+}
+
+.toolbarHint {
+  font-size: 12.5px;
+  color: #9aa0a6;
+}
+
+.toolbarActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toolbarBtn {
+  background: rgba(255, 255, 255, 0.07);
+  color: #e3e3e3;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+
+.toolbarBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.toolbarBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.toolbarDeleteBtn {
+  background: rgba(234, 67, 53, 0.16);
+  color: #f28b82;
+  border-color: rgba(234, 67, 53, 0.35);
+}
+
+.toolbarDeleteBtn:hover:not(:disabled) {
+  background: rgba(234, 67, 53, 0.3);
+  color: #ffffff;
+  border-color: #ea4335;
+}
+
 .previewGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
@@ -468,22 +532,44 @@
   background: #121212;
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  cursor: pointer;
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+  cursor: grab;
   position: relative;
-  transition: all 0.2s ease;
+  transition: all 0.18s ease;
   display: flex;
   flex-direction: column;
+  user-select: none;
+}
+
+.previewCard:active {
+  cursor: grabbing;
 }
 
 .previewCard:hover {
-  transform: translateY(-3px);
-  border-color: #4285f4;
+  transform: translateY(-2px);
+  border-color: rgba(66, 133, 244, 0.65);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
 }
 
+.previewCardSelected {
+  border-color: #ea4335;
+  background: rgba(234, 67, 53, 0.08);
+  box-shadow: 0 0 0 2px rgba(234, 67, 53, 0.25);
+}
+
+.previewCardDragging {
+  opacity: 0.4;
+  transform: scale(0.96);
+}
+
+.previewCardDragOver {
+  border-color: #4285f4;
+  box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.45);
+  transform: scale(1.02);
+}
+
 .previewCardHeader {
-  padding: 8px 12px;
+  padding: 7px 10px;
   background: rgba(255, 255, 255, 0.04);
   font-size: 12px;
   font-weight: 700;
@@ -492,6 +578,51 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.cardHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.pageCheckbox {
+  width: 15px;
+  height: 15px;
+  accent-color: #ea4335;
+  cursor: pointer;
+}
+
+.cardDeleteBtn {
+  background: transparent;
+  border: none;
+  color: #9aa0a6;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.cardDeleteBtn:hover {
+  background: rgba(234, 67, 53, 0.22);
+  color: #f28b82;
+}
+
+.editedBadge {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8ab4f8;
+  background: rgba(66, 133, 244, 0.14);
+  border: 1px solid rgba(66, 133, 244, 0.3);
+  padding: 4px 10px;
+  border-radius: 999px;
 }
 
 .previewImgWrapper {

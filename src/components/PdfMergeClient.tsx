@@ -16,6 +16,7 @@ import {
   IoEyeOutline,
   IoSearchOutline,
   IoCloseOutline,
+  IoCheckmarkDoneOutline,
 } from 'react-icons/io5';
 import { PDFDocument } from 'pdf-lib';
 
@@ -26,22 +27,42 @@ interface FileItem {
 }
 
 interface MergedPagePreview {
-  pageIndex: number;
+  id: string;
+  sourcePageIndex: number; // 0-indexed page in mergedBaseBytesRef
   dataUrl: string;
 }
 
 export default function PdfMergeClient() {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const [files, setFiles] = useState<FileItem[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isMerging, setIsMerging] = useState(false);
+  const [isRebuilding, setIsRebuilding] = useState(false);
   const [mergedPdfUrl, setMergedPdfUrl] = useState<string | null>(null);
   const [mergedFileName, setMergedFileName] = useState<string>('merged_document.pdf');
   const [mergedPreviews, setMergedPreviews] = useState<MergedPagePreview[]>([]);
-  const [previewModalPage, setPreviewModalPage] = useState<MergedPagePreview | null>(null);
+  const [initialPreviews, setInitialPreviews] = useState<MergedPagePreview[]>([]);
+  const [selectedPageIds, setSelectedPageIds] = useState<Set<string>>(new Set());
+  const [draggedPageId, setDraggedPageId] = useState<string | null>(null);
+  const [dragOverPageId, setDragOverPageId] = useState<string | null>(null);
+  const [hasPageEdits, setHasPageEdits] = useState(false);
+  const [previewModalPage, setPreviewModalPage] = useState<{
+    displayIndex: number;
+    dataUrl: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addFileInputRef = useRef<HTMLInputElement>(null);
+  const mergedBaseBytesRef = useRef<Uint8Array | null>(null);
+  const mergedUrlRef = useRef<string | null>(null);
+
+  const updateMergedUrl = (url: string | null) => {
+    if (mergedUrlRef.current) {
+      URL.revokeObjectURL(mergedUrlRef.current);
+    }
+    mergedUrlRef.current = url;
+    setMergedPdfUrl(url);
+  };
 
   const getPdfJsLib = (): Promise<any> => {
     return new Promise((resolve, reject) => {
@@ -55,7 +76,8 @@ export default function PdfMergeClient() {
       script.onload = () => {
         const pdfjsLib = (window as any).pdfjsLib;
         if (pdfjsLib) {
-          pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
           resolve(pdfjsLib);
         } else {
           reject(new Error('PDF.js library failed to initialize'));
@@ -76,13 +98,23 @@ export default function PdfMergeClient() {
     }
   };
 
+  const clearMergedState = () => {
+    updateMergedUrl(null);
+    setMergedPreviews([]);
+    setInitialPreviews([]);
+    setSelectedPageIds(new Set());
+    setHasPageEdits(false);
+    setPreviewModalPage(null);
+    mergedBaseBytesRef.current = null;
+  };
+
   const handleFilesAdded = async (newFiles: FileList | File[]) => {
     const pdfFiles = Array.from(newFiles).filter(
-      (f) => f.type === 'application/pdf' || f.name.endsWith('.pdf')
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
     );
 
     if (pdfFiles.length === 0) {
-      alert('Please upload PDF files only.');
+      alert(lang === 'ko' ? 'PDF 파일만 업로드할 수 있습니다.' : 'Please upload PDF files only.');
       return;
     }
 
@@ -97,29 +129,37 @@ export default function PdfMergeClient() {
     }
 
     setFiles((prev) => [...prev, ...items]);
-    setMergedPdfUrl(null);
-    setMergedPreviews([]);
+    clearMergedState();
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       handleFilesAdded(e.target.files);
+      e.target.value = '';
     }
   };
 
+  const isExternalFileDrag = (e: DragEvent<HTMLDivElement>) => {
+    if (draggedPageId) return false;
+    return Array.from(e.dataTransfer.types || []).includes('Files');
+  };
+
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(true);
   };
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
@@ -137,6 +177,7 @@ export default function PdfMergeClient() {
       next[index - 1] = temp;
       return next;
     });
+    clearMergedState();
   };
 
   const moveDown = (index: number) => {
@@ -148,34 +189,57 @@ export default function PdfMergeClient() {
       next[index + 1] = temp;
       return next;
     });
+    clearMergedState();
   };
 
   const removeFile = (id: string) => {
     setFiles((prev) => prev.filter((item) => item.id !== id));
-    setMergedPdfUrl(null);
-    setMergedPreviews([]);
+    clearMergedState();
   };
 
   const handleReset = () => {
     setFiles([]);
-    setMergedPdfUrl(null);
-    setMergedPreviews([]);
-    setPreviewModalPage(null);
+    clearMergedState();
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (addFileInputRef.current) addFileInputRef.current.value = '';
+  };
+
+  // Rebuild downloadable PDF from base merged bytes using the current page order
+  const rebuildMergedPdfFromOrder = async (orderedPages: MergedPagePreview[]) => {
+    const baseBytes = mergedBaseBytesRef.current;
+    if (!baseBytes || orderedPages.length === 0) return;
+
+    setIsRebuilding(true);
+    try {
+      const srcDoc = await PDFDocument.load(baseBytes, { ignoreEncryption: true });
+      const newDoc = await PDFDocument.create();
+      const indices = orderedPages.map((p) => p.sourcePageIndex);
+      const copiedPages = await newDoc.copyPages(srcDoc, indices);
+      copiedPages.forEach((p) => newDoc.addPage(p));
+
+      const outBytes = await newDoc.save();
+      const blob = new Blob([new Uint8Array(outBytes)], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      updateMergedUrl(url);
+    } catch (err) {
+      console.error('Failed to rebuild reordered PDF:', err);
+    } finally {
+      setIsRebuilding(false);
+    }
   };
 
   const renderPreviewsForMergedPdf = async (pdfBytes: Uint8Array) => {
     try {
       const pdfjsLib = await getPdfJsLib();
-      const loadingTask = pdfjsLib.getDocument({ data: pdfBytes.buffer });
+      // Pass a copy so pdf.js worker transfer doesn't detach mergedBaseBytesRef
+      const loadingTask = pdfjsLib.getDocument({ data: pdfBytes.slice() });
       const pdfDoc = await loadingTask.promise;
       const numPages = pdfDoc.numPages;
 
       const previews: MergedPagePreview[] = [];
       for (let i = 1; i <= numPages; i++) {
         const page = await pdfDoc.getPage(i);
-        const viewport = page.getViewport({ scale: 0.6 });
+        const viewport = page.getViewport({ scale: 0.65 });
 
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d');
@@ -183,14 +247,18 @@ export default function PdfMergeClient() {
         canvas.width = viewport.width;
 
         if (context) {
-          await page.render({ canvasContext: context, viewport: viewport } as any).promise;
+          context.fillStyle = '#ffffff';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({ canvasContext: context, viewport }).promise;
           previews.push({
-            pageIndex: i,
+            id: `page-${i}-${Math.random().toString(36).slice(2, 7)}`,
+            sourcePageIndex: i - 1,
             dataUrl: canvas.toDataURL('image/jpeg', 0.85),
           });
         }
       }
       setMergedPreviews(previews);
+      setInitialPreviews(previews);
     } catch (err) {
       console.error('Failed to render previews for merged PDF:', err);
     }
@@ -198,12 +266,16 @@ export default function PdfMergeClient() {
 
   const mergePdfs = async () => {
     if (files.length < 2) {
-      alert('Please add at least 2 PDF files to merge.');
+      alert(
+        lang === 'ko'
+          ? '병합하려면 최소 2개 이상의 PDF 파일을 추가해 주세요.'
+          : 'Please add at least 2 PDF files to merge.'
+      );
       return;
     }
 
     setIsMerging(true);
-    setMergedPreviews([]);
+    clearMergedState();
     try {
       const mergedPdf = await PDFDocument.create();
 
@@ -215,12 +287,14 @@ export default function PdfMergeClient() {
       }
 
       const mergedPdfBytes = await mergedPdf.save();
-      const blob = new Blob([mergedPdfBytes as any], { type: 'application/pdf' });
+      mergedBaseBytesRef.current = mergedPdfBytes;
+
+      const blob = new Blob([new Uint8Array(mergedPdfBytes)], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
 
       const firstBase = files[0].file.name.replace(/\.pdf$/i, '');
       setMergedFileName(`${firstBase}_merged.pdf`);
-      setMergedPdfUrl(url);
+      updateMergedUrl(url);
 
       await renderPreviewsForMergedPdf(mergedPdfBytes);
     } catch (err: any) {
@@ -229,6 +303,114 @@ export default function PdfMergeClient() {
     } finally {
       setIsMerging(false);
     }
+  };
+
+  // Drag & Drop reordering for merged page thumbnails
+  const handlePageDragStart = (e: DragEvent<HTMLDivElement>, id: string) => {
+    e.stopPropagation();
+    setDraggedPageId(id);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', id);
+  };
+
+  const handlePageDragOver = (e: DragEvent<HTMLDivElement>, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (draggedPageId && draggedPageId !== id) {
+      setDragOverPageId(id);
+    }
+  };
+
+  const handlePageDrop = (e: DragEvent<HTMLDivElement>, targetId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sourceId = draggedPageId;
+    setDraggedPageId(null);
+    setDragOverPageId(null);
+
+    if (!sourceId || sourceId === targetId) return;
+
+    const fromIdx = mergedPreviews.findIndex((p) => p.id === sourceId);
+    const toIdx = mergedPreviews.findIndex((p) => p.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const next = [...mergedPreviews];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+
+    setMergedPreviews(next);
+    setHasPageEdits(true);
+    rebuildMergedPdfFromOrder(next);
+  };
+
+  const handlePageDragEnd = () => {
+    setDraggedPageId(null);
+    setDragOverPageId(null);
+  };
+
+  // Page selection & deletion
+  const togglePageSelection = (id: string) => {
+    setSelectedPageIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedPageIds.size === mergedPreviews.length) {
+      setSelectedPageIds(new Set());
+    } else {
+      setSelectedPageIds(new Set(mergedPreviews.map((p) => p.id)));
+    }
+  };
+
+  const handleDeleteSinglePage = (id: string) => {
+    if (mergedPreviews.length <= 1) {
+      alert(
+        lang === 'ko'
+          ? '최소 1개 이상의 페이지는 남아 있어야 합니다.'
+          : 'At least 1 page must remain in the PDF.'
+      );
+      return;
+    }
+
+    const next = mergedPreviews.filter((p) => p.id !== id);
+    setMergedPreviews(next);
+    setSelectedPageIds((prev) => {
+      const copy = new Set(prev);
+      copy.delete(id);
+      return copy;
+    });
+    setHasPageEdits(true);
+    rebuildMergedPdfFromOrder(next);
+  };
+
+  const handleDeleteSelectedPages = () => {
+    if (selectedPageIds.size === 0) return;
+    const remaining = mergedPreviews.filter((p) => !selectedPageIds.has(p.id));
+    if (remaining.length === 0) {
+      alert(
+        lang === 'ko'
+          ? '모든 페이지를 삭제할 수 없습니다. 최소 1개 페이지를 남겨주세요.'
+          : 'Cannot delete all pages. Please keep at least 1 page.'
+      );
+      return;
+    }
+
+    setMergedPreviews(remaining);
+    setSelectedPageIds(new Set());
+    setHasPageEdits(true);
+    rebuildMergedPdfFromOrder(remaining);
+  };
+
+  const handleRestoreInitialPages = () => {
+    if (initialPreviews.length === 0) return;
+    setMergedPreviews(initialPreviews);
+    setSelectedPageIds(new Set());
+    setHasPageEdits(false);
+    rebuildMergedPdfFromOrder(initialPreviews);
   };
 
   const formatSize = (bytes: number) => {
@@ -392,47 +574,165 @@ export default function PdfMergeClient() {
             <>
               <div className={styles.successBox}>
                 <div className={styles.successText}>{t.pdfmerge.successText}</div>
+                {hasPageEdits && (
+                  <span className={styles.editedBadge}>
+                    {isRebuilding
+                      ? lang === 'ko'
+                        ? '변경된 페이지 반영 중...'
+                        : 'Updating PDF...'
+                      : lang === 'ko'
+                      ? `편집 반영 완료 (총 ${mergedPreviews.length}페이지)`
+                      : `Edits applied (${mergedPreviews.length} pages)`}
+                  </span>
+                )}
                 <a
                   href={mergedPdfUrl}
                   download={mergedFileName}
                   className={styles.downloadBtn}
+                  style={{
+                    pointerEvents: isRebuilding ? 'none' : 'auto',
+                    opacity: isRebuilding ? 0.6 : 1,
+                  }}
                 >
                   <IoDownloadOutline size={22} />
                   {t.pdfmerge.downloadBtn}
                 </a>
               </div>
 
-              {/* Merged PDF Page Previews Section */}
+              {/* Merged PDF Page Previews with Drag Reorder & Multi-Select Delete */}
               {mergedPreviews.length > 0 && (
                 <div className={styles.previewSection}>
                   <div className={styles.previewHeader}>
                     <div className={styles.previewTitle}>
                       <IoEyeOutline size={22} color="#36b27e" />
-                      <span>{t.pdfmerge.previewTitle.replace('{count}', String(mergedPreviews.length))}</span>
+                      <span>
+                        {t.pdfmerge.previewTitle.replace('{count}', String(mergedPreviews.length))}
+                      </span>
                     </div>
                     <span className={styles.previewSub}>{t.pdfmerge.previewSub}</span>
                   </div>
 
-                  <div className={styles.previewGrid}>
-                    {mergedPreviews.map((p) => (
-                      <div
-                        key={p.pageIndex}
-                        className={styles.previewCard}
-                        onClick={() => setPreviewModalPage(p)}
-                        title={t.pdf2jpg.zoomIn}
+                  {/* Organizer Toolbar */}
+                  <div className={styles.previewToolbar}>
+                    <span className={styles.toolbarHint}>
+                      {lang === 'ko'
+                        ? '💡 페이지를 드래그해 순서를 바꾸고, 체크박스로 선택하거나 🗑️ 버튼으로 삭제하세요.'
+                        : lang === 'de'
+                        ? '💡 Seiten per Drag & Drop neu ordnen oder auswählen und löschen.'
+                        : '💡 Drag pages to reorder, or select pages with checkboxes to delete.'}
+                    </span>
+
+                    <div className={styles.toolbarActions}>
+                      <button
+                        type="button"
+                        className={styles.toolbarBtn}
+                        onClick={handleToggleSelectAll}
                       >
-                        <div className={styles.previewCardHeader}>
-                          <span>{p.pageIndex} {t.pdf2jpg.pageLabel}</span>
-                        </div>
-                        <div className={styles.previewImgWrapper}>
-                          <img src={p.dataUrl} alt={`Page ${p.pageIndex}`} className={styles.previewImg} />
-                          <div className={styles.zoomOverlay}>
-                            <IoSearchOutline size={24} />
-                            <span>{t.pdf2jpg.zoomIn}</span>
+                        <IoCheckmarkDoneOutline size={15} />
+                        {selectedPageIds.size === mergedPreviews.length
+                          ? lang === 'ko'
+                            ? '선택 해제'
+                            : 'Deselect All'
+                          : lang === 'ko'
+                          ? '전체 선택'
+                          : 'Select All'}
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`${styles.toolbarBtn} ${styles.toolbarDeleteBtn}`}
+                        disabled={selectedPageIds.size === 0}
+                        onClick={handleDeleteSelectedPages}
+                      >
+                        <IoTrashOutline size={15} />
+                        {lang === 'ko'
+                          ? `선택 삭제 (${selectedPageIds.size})`
+                          : `Delete Selected (${selectedPageIds.size})`}
+                      </button>
+
+                      {hasPageEdits && (
+                        <button
+                          type="button"
+                          className={styles.toolbarBtn}
+                          onClick={handleRestoreInitialPages}
+                        >
+                          <IoRefreshOutline size={15} />
+                          {lang === 'ko' ? '원래대로' : 'Restore'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={styles.previewGrid}>
+                    {mergedPreviews.map((p, idx) => {
+                      const isSelected = selectedPageIds.has(p.id);
+                      const isDragging = draggedPageId === p.id;
+                      const isDragOverCard = dragOverPageId === p.id;
+
+                      return (
+                        <div
+                          key={p.id}
+                          draggable
+                          onDragStart={(e) => handlePageDragStart(e, p.id)}
+                          onDragOver={(e) => handlePageDragOver(e, p.id)}
+                          onDrop={(e) => handlePageDrop(e, p.id)}
+                          onDragEnd={handlePageDragEnd}
+                          className={`${styles.previewCard} ${
+                            isSelected ? styles.previewCardSelected : ''
+                          } ${isDragging ? styles.previewCardDragging : ''} ${
+                            isDragOverCard ? styles.previewCardDragOver : ''
+                          }`}
+                        >
+                          <div className={styles.previewCardHeader}>
+                            <label
+                              className={styles.cardHeaderLeft}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                className={styles.pageCheckbox}
+                                checked={isSelected}
+                                onChange={() => togglePageSelection(p.id)}
+                              />
+                              <span>
+                                {idx + 1} {t.pdf2jpg.pageLabel}
+                              </span>
+                            </label>
+                            <button
+                              type="button"
+                              className={styles.cardDeleteBtn}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteSinglePage(p.id);
+                              }}
+                              title={t.pdfmerge.delete}
+                              aria-label="Delete page"
+                            >
+                              <IoTrashOutline size={15} />
+                            </button>
+                          </div>
+
+                          <div
+                            className={styles.previewImgWrapper}
+                            onClick={() =>
+                              setPreviewModalPage({ displayIndex: idx + 1, dataUrl: p.dataUrl })
+                            }
+                            title={t.pdf2jpg.zoomIn}
+                          >
+                            <img
+                              src={p.dataUrl}
+                              alt={`Page ${idx + 1}`}
+                              className={styles.previewImg}
+                              draggable={false}
+                            />
+                            <div className={styles.zoomOverlay}>
+                              <IoSearchOutline size={24} />
+                              <span>{t.pdf2jpg.zoomIn}</span>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -447,7 +747,7 @@ export default function PdfMergeClient() {
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div className={styles.modalTitle}>
-                {t.pdfmerge.modalTitle.replace('{page}', String(previewModalPage.pageIndex))}
+                {t.pdfmerge.modalTitle.replace('{page}', String(previewModalPage.displayIndex))}
               </div>
               <div className={styles.modalActions}>
                 {mergedPdfUrl && (
@@ -472,7 +772,7 @@ export default function PdfMergeClient() {
             <div className={styles.modalBody}>
               <img
                 src={previewModalPage.dataUrl}
-                alt={`Merged Page ${previewModalPage.pageIndex}`}
+                alt={`Merged Page ${previewModalPage.displayIndex}`}
                 className={styles.modalImg}
               />
             </div>
