@@ -57,6 +57,7 @@ export default function PdfMergeClient() {
   const addFileInputRef = useRef<HTMLInputElement>(null);
   const mergedBaseBytesRef = useRef<Uint8Array | null>(null);
   const mergedUrlRef = useRef<string | null>(null);
+  const previewAbortRef = useRef<boolean>(false);
 
   const updateMergedUrl = (url: string | null) => {
     if (mergedUrlRef.current) {
@@ -101,6 +102,7 @@ export default function PdfMergeClient() {
   };
 
   const clearMergedState = () => {
+    previewAbortRef.current = true;
     updateMergedUrl(null);
     setMergedPreviews([]);
     setInitialPreviews([]);
@@ -233,13 +235,18 @@ export default function PdfMergeClient() {
   };
 
   const renderPreviewsForMergedPdf = async (pdfBytes: Uint8Array) => {
+    previewAbortRef.current = false;
     setIsRenderingPreviews(true);
     setPreviewProgress({ current: 0, total: 0 });
     try {
       const pdfjsLib = await getPdfJsLib();
+      if (previewAbortRef.current) return;
+
       // Pass a copy so pdf.js worker transfer doesn't detach mergedBaseBytesRef
       const loadingTask = pdfjsLib.getDocument({ data: pdfBytes.slice() });
       const pdfDoc = await loadingTask.promise;
+      if (previewAbortRef.current) return;
+
       const numPages = pdfDoc.numPages;
       setPreviewProgress({ current: 0, total: numPages });
 
@@ -248,6 +255,8 @@ export default function PdfMergeClient() {
       const context = canvas.getContext('2d');
 
       for (let i = 1; i <= numPages; i++) {
+        if (previewAbortRef.current) break;
+
         const page = await pdfDoc.getPage(i);
         // Fast crisp thumbnail scale (0.55 is ~30% faster than 0.65 and sharp at 170px)
         const viewport = page.getViewport({ scale: 0.55 });
@@ -275,8 +284,10 @@ export default function PdfMergeClient() {
 
       canvas.width = 0;
       canvas.height = 0;
-      setMergedPreviews(previews);
-      setInitialPreviews(previews);
+      if (!previewAbortRef.current) {
+        setMergedPreviews(previews);
+        setInitialPreviews(previews);
+      }
     } catch (err) {
       console.error('Failed to render previews for merged PDF:', err);
     } finally {
@@ -314,13 +325,17 @@ export default function PdfMergeClient() {
 
       const firstBase = files[0].file.name.replace(/\.pdf$/i, '');
       setMergedFileName(`${firstBase}_merged.pdf`);
+      // Set rendering state in the exact same batch so the progress message appears with zero delay
+      setIsRenderingPreviews(true);
+      setPreviewProgress({ current: 0, total: mergedPdf.getPageCount() });
       updateMergedUrl(url);
+      setIsMerging(false);
 
-      await renderPreviewsForMergedPdf(mergedPdfBytes);
+      // Start progressive preview rendering immediately without blocking UI
+      void renderPreviewsForMergedPdf(mergedPdfBytes);
     } catch (err: any) {
       console.error('Failed to merge PDFs:', err);
       alert(`Error merging PDFs: ${err?.message || 'Please check your files.'}`);
-    } finally {
       setIsMerging(false);
     }
   };
@@ -594,6 +609,16 @@ export default function PdfMergeClient() {
             <>
               <div className={styles.successBox}>
                 <div className={styles.successText}>{t.pdfmerge.successText}</div>
+                {isRenderingPreviews && (
+                  <div className={styles.successPreviewNotice}>
+                    <span className={styles.miniSpinner} />
+                    <span>
+                      {lang === 'ko'
+                        ? `아래에서 병합 결과 미리보기 생성 중... (${previewProgress.current} / ${previewProgress.total} 페이지) · 순서 변경 및 삭제 가능`
+                        : `Generating page previews below... (${previewProgress.current} / ${previewProgress.total})`}
+                    </span>
+                  </div>
+                )}
                 {hasPageEdits && (
                   <span className={styles.editedBadge}>
                     {isRebuilding
@@ -652,11 +677,23 @@ export default function PdfMergeClient() {
                               : 'Generating merged page previews...'}
                           </span>
                         </div>
-                        <span>
-                          {previewProgress.total > 0
-                            ? `${previewProgress.current} / ${previewProgress.total}`
-                            : '...'}
-                        </span>
+                        <div className={styles.previewProgressRight}>
+                          <span>
+                            {previewProgress.total > 0
+                              ? `${previewProgress.current} / ${previewProgress.total}`
+                              : '...'}
+                          </span>
+                          <button
+                            type="button"
+                            className={styles.skipPreviewBtn}
+                            onClick={() => {
+                              previewAbortRef.current = true;
+                              setIsRenderingPreviews(false);
+                            }}
+                          >
+                            {lang === 'ko' ? '중단' : 'Stop'}
+                          </button>
+                        </div>
                       </div>
                       <div className={styles.previewProgressTrack}>
                         <div
