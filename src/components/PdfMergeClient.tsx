@@ -37,6 +37,8 @@ export default function PdfMergeClient() {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isMerging, setIsMerging] = useState(false);
+  const [isRenderingPreviews, setIsRenderingPreviews] = useState(false);
+  const [previewProgress, setPreviewProgress] = useState({ current: 0, total: 0 });
   const [isRebuilding, setIsRebuilding] = useState(false);
   const [mergedPdfUrl, setMergedPdfUrl] = useState<string | null>(null);
   const [mergedFileName, setMergedFileName] = useState<string>('merged_document.pdf');
@@ -102,6 +104,8 @@ export default function PdfMergeClient() {
     updateMergedUrl(null);
     setMergedPreviews([]);
     setInitialPreviews([]);
+    setIsRenderingPreviews(false);
+    setPreviewProgress({ current: 0, total: 0 });
     setSelectedPageIds(new Set());
     setHasPageEdits(false);
     setPreviewModalPage(null);
@@ -229,22 +233,27 @@ export default function PdfMergeClient() {
   };
 
   const renderPreviewsForMergedPdf = async (pdfBytes: Uint8Array) => {
+    setIsRenderingPreviews(true);
+    setPreviewProgress({ current: 0, total: 0 });
     try {
       const pdfjsLib = await getPdfJsLib();
       // Pass a copy so pdf.js worker transfer doesn't detach mergedBaseBytesRef
       const loadingTask = pdfjsLib.getDocument({ data: pdfBytes.slice() });
       const pdfDoc = await loadingTask.promise;
       const numPages = pdfDoc.numPages;
+      setPreviewProgress({ current: 0, total: numPages });
 
       const previews: MergedPagePreview[] = [];
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d');
+
       for (let i = 1; i <= numPages; i++) {
         const page = await pdfDoc.getPage(i);
-        const viewport = page.getViewport({ scale: 0.65 });
+        // Fast crisp thumbnail scale (0.55 is ~30% faster than 0.65 and sharp at 170px)
+        const viewport = page.getViewport({ scale: 0.55 });
 
-        const canvas = document.createElement('canvas');
-        const context = canvas.getContext('2d');
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
+        canvas.height = Math.floor(viewport.height);
+        canvas.width = Math.floor(viewport.width);
 
         if (context) {
           context.fillStyle = '#ffffff';
@@ -253,14 +262,25 @@ export default function PdfMergeClient() {
           previews.push({
             id: `page-${i}-${Math.random().toString(36).slice(2, 7)}`,
             sourcePageIndex: i - 1,
-            dataUrl: canvas.toDataURL('image/jpeg', 0.85),
+            dataUrl: canvas.toDataURL('image/jpeg', 0.8),
           });
         }
+
+        setPreviewProgress({ current: i, total: numPages });
+        // Stream thumbnails progressively so user sees pages appear immediately
+        if (i <= 4 || i % 3 === 0 || i === numPages) {
+          setMergedPreviews([...previews]);
+        }
       }
+
+      canvas.width = 0;
+      canvas.height = 0;
       setMergedPreviews(previews);
       setInitialPreviews(previews);
     } catch (err) {
       console.error('Failed to render previews for merged PDF:', err);
+    } finally {
+      setIsRenderingPreviews(false);
     }
   };
 
@@ -599,18 +619,60 @@ export default function PdfMergeClient() {
                 </a>
               </div>
 
-              {/* Merged PDF Page Previews with Drag Reorder & Multi-Select Delete */}
-              {mergedPreviews.length > 0 && (
+              {/* Merged PDF Page Previews with Progress, Drag Reorder & Multi-Select Delete */}
+              {(isRenderingPreviews || mergedPreviews.length > 0) && (
                 <div className={styles.previewSection}>
                   <div className={styles.previewHeader}>
                     <div className={styles.previewTitle}>
                       <IoEyeOutline size={22} color="#36b27e" />
                       <span>
-                        {t.pdfmerge.previewTitle.replace('{count}', String(mergedPreviews.length))}
+                        {t.pdfmerge.previewTitle.replace(
+                          '{count}',
+                          String(
+                            isRenderingPreviews && previewProgress.total > 0
+                              ? previewProgress.total
+                              : mergedPreviews.length
+                          )
+                        )}
                       </span>
                     </div>
                     <span className={styles.previewSub}>{t.pdfmerge.previewSub}</span>
                   </div>
+
+                  {isRenderingPreviews && (
+                    <div className={styles.previewProgressBox}>
+                      <div className={styles.previewProgressTop}>
+                        <div className={styles.previewProgressLeft}>
+                          <span className={styles.miniSpinner} />
+                          <span>
+                            {lang === 'ko'
+                              ? '병합 결과 미리보기 생성 중...'
+                              : lang === 'de'
+                              ? 'Seitenvorschau wird erstellt...'
+                              : 'Generating merged page previews...'}
+                          </span>
+                        </div>
+                        <span>
+                          {previewProgress.total > 0
+                            ? `${previewProgress.current} / ${previewProgress.total}`
+                            : '...'}
+                        </span>
+                      </div>
+                      <div className={styles.previewProgressTrack}>
+                        <div
+                          className={styles.previewProgressFill}
+                          style={{
+                            width:
+                              previewProgress.total > 0
+                                ? `${Math.round(
+                                    (previewProgress.current / previewProgress.total) * 100
+                                  )}%`
+                                : '15%',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {/* Organizer Toolbar */}
                   <div className={styles.previewToolbar}>
